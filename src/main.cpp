@@ -111,7 +111,6 @@ void doubler2() {
 	claw.move(30);
 	arm1.move_relative(68*AD, 100);
 	arm2.move_relative(68*AD, 100);
-	//assist.move_relative(300, 200);
 	pros::delay(250);
 
 	left.move_relative(8.5*ID, 150); //8.4
@@ -165,7 +164,6 @@ void doubler2() {
 	//right.move_relative(3.1*ID, 80);
 
 	pros::delay(200);
-	//assist.move_relative(540, 600);
 
 	arm1.move_relative(-4*AD, 100);
 	arm2.move_relative(-4*AD, 100);
@@ -196,7 +194,6 @@ void doubler1() {
 	claw.move(30);
 	arm1.move_relative(68*AD, 100);
 	arm2.move_relative(68*AD, 100);
-	//assist.move_relative(300, 200);
 	pros::delay(250);
 
 	left.move_relative(8.8*ID, 150); //8.4
@@ -250,7 +247,6 @@ void doubler1() {
 	right.move_relative(3.1*ID, 80);
 
 	pros::delay(200);
-	//assist.move_relative(540, 600);
 
 	arm1.move_relative(-4*AD, 100);
 	arm2.move_relative(-4*AD, 100);
@@ -325,7 +321,6 @@ void singler(){
 	claw.move(30);
 	arm1.move_relative(68*AD, 100);
 	arm2.move_relative(68*AD, 100);
-	//assist.move_relative(300, 200);
 	pros::delay(250);
 
 	left.move_relative(8.8*ID, 150); //8.4
@@ -350,50 +345,6 @@ void autonomous() {
 
 }
 
-void updateAssist(pros::Controller& master, pros::Motor& assist) {
-    static int power = 0;
-    static bool lastLeft = false, lastDown = false;
-    static uint32_t start = 0, stallStart = 0;
-
-    uint32_t now = pros::millis();
-    bool left = master.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
-    bool down = master.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT);
-
-    // Detect new presses
-    if ((left && !lastLeft) || (down && !lastDown)) {
-        power = (left && !lastLeft) ? 90 : -90;
-        start = now;
-        stallStart = 0;
-    }
-
-    lastLeft = left;
-    lastDown = down;
-
-    if (power == 0) return;
-
-    assist.move(power);
-
-    // Allow motor to accelerate
-    if (now - start < 300) return;
-
-    // Detect sustained stall
-    bool stalled = std::abs(assist.get_actual_velocity()) < 5 &&
-                   assist.get_current_draw() > 900;
-
-    if (stalled) {
-        if (stallStart == 0) stallStart = now;
-    } else {
-        stallStart = 0;
-    }
-
-    // Stop at hardstop or timeout
-    if ((stallStart && now - stallStart >= 150) ||
-        now - start >= 3000) {
-        assist.move(power > 0 ? 2 : -2);
-		power = 0;
-    }
-}
-
 void opcontrol() {
 	
 	
@@ -402,8 +353,7 @@ void opcontrol() {
 	pros::Motor arm2(8);
 	pros::MotorGroup claw({7, -5});		
 	pros::MotorGroup left({-1, -4});    
-	pros::MotorGroup right({9,10});  
-	pros::Motor assist (11);
+	pros::MotorGroup right({9,10});
 
 	arm1.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
 	arm2.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
@@ -444,9 +394,6 @@ void opcontrol() {
 			
 		}
 
-		updateAssist(master, assist);
-
-
-		pros::delay(20);   
+		pros::delay(20);
 	}
 }

@@ -1,5 +1,20 @@
 #include "main.h"
+#include <algorithm>
 #include <cmath>
+
+// Arm rotation sensor. Use -3 if the reading goes down as the arm lifts.
+const int ARM_ROTATION_PORT = 3;
+
+// Y sends the arm to this angle (degrees from where it sat when the program started)
+const double ARM_TARGET = 138.0;
+
+// PID tuning: error is in degrees, output is motor power (-127 to 127)
+const double ARM_KP = 2.0;
+const double ARM_KI = 0.05;
+const double ARM_KD = 8.0;
+const double ARM_I_ZONE = 10.0;     // only build up integral within this many degrees of the target
+const double ARM_TOLERANCE = 1.0;   // degrees
+const uint32_t ARM_TIMEOUT = 2000;  // ms
 
 /**
  * A callback function for LLEMU's center button.
@@ -33,8 +48,9 @@ void initialize() {
 
 	pros::lcd::register_btn1_cb(on_center_button);
 
-	
-
+	// the arm must be all the way down when the program starts, since this is 0
+	pros::Rotation armRotation(ARM_ROTATION_PORT);
+	armRotation.reset_position();
 }
 
 
@@ -345,18 +361,35 @@ void autonomous() {
 
 }
 
+// One PID step toward ARM_TARGET. Returns motor power.
+double armPid(double angle, double& integral, double& prevError) {
+	double error = ARM_TARGET - angle;
+	integral = std::abs(error) < ARM_I_ZONE ? integral + error : 0;
+	double derivative = error - prevError;
+	prevError = error;
+
+	double power = ARM_KP * error + ARM_KI * integral + ARM_KD * derivative;
+	return std::clamp(power, -127.0, 127.0);
+}
+
 void opcontrol() {
-	
-	
+
+
 	pros::Controller master(pros::E_CONTROLLER_MASTER);
-	pros::Motor arm1(-2);	
+	pros::Motor arm1(-2);
 	pros::Motor arm2(8);
-	pros::MotorGroup claw({7, -5});		
-	pros::MotorGroup left({-1, -4});    
+	pros::MotorGroup claw({7, -5});
+	pros::MotorGroup left({-1, -4});
 	pros::MotorGroup right({9,10});
+	pros::Rotation armRotation(ARM_ROTATION_PORT);
 
 	arm1.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
 	arm2.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+
+	bool armToTarget = false;
+	double armIntegral = 0, armPrevError = 0;
+	uint32_t armStart = 0;
+	int armSettledLoops = 0;
 
 	while (true) {
 		                    
@@ -366,15 +399,45 @@ void opcontrol() {
 		int turn = master.get_analog(ANALOG_RIGHT_X);  
 	
 		left.move(dir + turn);                      
-		right.move(dir - turn); 
+		right.move(dir - turn);
 
+		int32_t rawAngle = armRotation.get_position();  // centidegrees
+		double armAngle = rawAngle / 100.0;
+		pros::lcd::print(6, "Arm: %.1f deg", armAngle);
+
+		if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y)) {
+			armToTarget = true;
+			armIntegral = 0;
+			armPrevError = ARM_TARGET - armAngle;
+			armStart = pros::millis();
+			armSettledLoops = 0;
+		}
+
+		// don't drive the arm off a bad reading (e.g. sensor unplugged)
+		if (rawAngle == PROS_ERR) armToTarget = false;
+
+		// L1/L2 always take over from the PID
 		if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
+			armToTarget = false;
 			arm2.move(90);
 			arm1.move(90);
 		}
 		else if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
+			armToTarget = false;
 			arm1.move(-90);
 			arm2.move(-90);
+		}
+		else if (armToTarget) {
+			double power = armPid(armAngle, armIntegral, armPrevError);
+			arm1.move(power);
+			arm2.move(power);
+
+			// done once it holds within tolerance for 100 ms, or on timeout;
+			// then the hold brake keeps it there
+			armSettledLoops = std::abs(ARM_TARGET - armAngle) < ARM_TOLERANCE ? armSettledLoops + 1 : 0;
+			if (armSettledLoops >= 5 || pros::millis() - armStart >= ARM_TIMEOUT) {
+				armToTarget = false;
+			}
 		}
 		else{
 			arm2.move(0);
